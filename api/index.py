@@ -728,6 +728,30 @@ async def add_trainee(req: Request, authorization: Optional[str] = Header(None))
     return {"ok": True, "trainee": rec, "email_sent": email_sent}
 
 
+@app.post("/api/admin/trainees/categories")
+async def set_trainee_categories(req: Request, authorization: Optional[str] = Header(None)):
+    """Sets exactly which categories a trainee is in (staff login only). Only the
+    categories change: nothing they have submitted is touched, so ticking a
+    category again brings its work back."""
+    _check(authorization, {"staff"})
+    b = await req.json()
+    phone = (b.get("phone") or "").strip()
+    wanted = list(dict.fromkeys(str(c).strip() for c in (b.get("categories") or []) if str(c).strip()))
+    if not wanted:
+        raise HTTPException(400, "pick at least one category")
+    if any(c not in CATEGORIES for c in wanted):
+        raise HTTPException(400, f"category must be one of {CATEGORIES}")
+    trainee = _get_trainee(phone)
+    if not trainee:
+        raise HTTPException(404, "trainee not found")
+    old = _trainee_categories(trainee)
+    categories = [c for c in old if c in wanted] + [c for c in wanted if c not in old]
+    trainee["categories"] = categories
+    trainee["category"] = categories[0]
+    _redis("HSET", TRAINEES_KEY, phone, json.dumps(trainee, ensure_ascii=False))
+    return {"ok": True, "trainee": trainee}
+
+
 @app.post("/api/admin/trainees/approve")
 async def approve_trainee(req: Request, authorization: Optional[str] = Header(None)):
     """Marks a trainee's assessment as approved, unlocking their download.

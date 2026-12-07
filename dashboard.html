@@ -687,6 +687,41 @@ function categoryCheckboxGroup(){
   return wrap;
 }
 
+// Tick or untick a trainee's categories (staff login only). Nothing they submitted is deleted.
+function openCategoryEditor(trainee){
+  const have=traineeCategories(trainee);
+  const overlay=document.createElement('div'); overlay.className='modal-overlay';
+  const card=document.createElement('div'); card.className='modal-card'; card.style.maxHeight='90vh'; card.style.overflowY='auto';
+  card.innerHTML='<div style="font-weight:800;font-size:17px;margin-bottom:2px">Edit categories</div>'
+    +'<div class="muted" style="font-size:13px;margin-bottom:10px">'+esc(trainee.name)+' · '+esc(trainee.phone)+'</div>';
+  const boxes=[...ALL_CATEGORIES].sort((a,b)=>catLabel(a).localeCompare(catLabel(b))).map(c=>{
+    const label=document.createElement('label'); label.style.cssText='display:flex;align-items:center;gap:8px;font-size:13.5px;padding:6px 2px;cursor:pointer;text-align:left';
+    const cb=document.createElement('input'); cb.type='checkbox'; cb.value=c; cb.checked=have.includes(c);
+    cb.style.cssText='width:18px;height:18px;padding:0;margin:0;flex:none';
+    label.append(cb, document.createTextNode(catLabel(c))); card.appendChild(label);
+    return cb;
+  });
+  const note=document.createElement('div'); note.className='muted'; note.style.cssText='font-size:12px;margin:8px 0';
+  note.textContent='Nothing they have submitted is deleted. Work in an unticked category is hidden until you tick it again.';
+  const er=document.createElement('div'); er.className='err'; er.style.marginBottom='8px';
+  const save=document.createElement('button'); save.className='modal-btn modal-btn-teal'; save.textContent='save';
+  const cancel=document.createElement('button'); cancel.className='modal-btn modal-btn-neutral'; cancel.textContent='cancel';
+  card.append(note,er,save,cancel); overlay.appendChild(card); document.body.appendChild(overlay);
+  overlay.addEventListener('click', e=>{ if(e.target===overlay) overlay.remove(); });
+  cancel.onclick=()=>overlay.remove();
+  save.onclick=async()=>{
+    const categories=boxes.filter(b=>b.checked).map(b=>b.value);
+    if(!categories.length){ er.textContent='pick at least one category'; er.style.display='block'; return; }
+    save.disabled=true; save.textContent='saving…';
+    try{
+      const r=await fetch(API+'/api/admin/trainees/categories',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+localStorage.getItem(TK)},
+        body:JSON.stringify({phone:trainee.phone, categories})});
+      if(!r.ok){ const d=await r.json().catch(()=>({})); throw new Error(d.detail||'could not save'); }
+      overlay.remove(); await loadTrainees(); render();
+    }catch(e){ save.disabled=false; save.textContent='save'; er.textContent=e.message||'could not save'; er.style.display='block'; }
+  };
+}
+
 function traineesTab(){
   const modeRow=document.createElement('div'); modeRow.style.cssText='display:flex;gap:8px;margin-bottom:14px';
   const singleModeBtn=document.createElement('button'); singleModeBtn.className='tab'+(ADD_TRAINEE_MODE==='single'?' active':''); singleModeBtn.textContent='add a trainee';
@@ -811,7 +846,7 @@ function traineesTab(){
       const total=categoryGameCount(tcats);
       const done=new Set(ALL.filter(r=>r.trainee_phone===t.phone && tcats.includes(r.category)).map(r=>r.game_id)).size;
       const catPills=tcats.map(c=>'<span class="pill" style="margin:1px">'+esc(catLabel(c))+'</span>').join('')||'—';
-      html+='<tr><td><b>'+esc(t.name)+'</b></td><td>'+esc(t.phone)+'</td><td>'+catPills+'</td><td>'+fmtDate(t.cohort)+'</td>'
+      html+='<tr><td><b>'+esc(t.name)+'</b></td><td>'+esc(t.phone)+'</td><td>'+catPills+(CAN_REMOVE_TRAINEES?' <button class="ghost" data-edit-cats="'+esc(t.phone)+'" style="font-size:11.5px;padding:3px 10px">✏️ edit</button>':'')+'</td><td>'+fmtDate(t.cohort)+'</td>'
         +'<td>'+(total?done+' / '+total:'no games yet')+'</td>'
         +'<td><button class="ghost" data-approve-phone="'+esc(t.phone)+'" data-approve-next="'+(t.approved?'false':'true')+'" style="'+(t.approved?'background:var(--sage-tint);color:var(--sage);border-color:transparent':'')+'">'+(t.approved?'✓ approved':'approve download')+'</button></td>'
         +'<td>'+(CAN_REMOVE_TRAINEES?'<button class="ghost" data-remove-phone="'+esc(t.phone)+'" data-remove-name="'+esc(t.name)+'" style="color:var(--stop)">remove</button>':'')+'</td></tr>';
@@ -838,6 +873,13 @@ function traineesTab(){
       }
       const trainee=TRAINEES.find(t=>t.phone===phone);
       openReviewModal(trainee);
+    };
+  });
+
+  listCard.querySelectorAll('[data-edit-cats]').forEach(btn=>{
+    btn.onclick=()=>{
+      const trainee=TRAINEES.find(t=>t.phone===btn.getAttribute('data-edit-cats'));
+      if(trainee) openCategoryEditor(trainee);
     };
   });
 
