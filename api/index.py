@@ -320,6 +320,27 @@ def _get_trainee(phone: str) -> Optional[dict]:
     return json.loads(val) if val else None
 
 
+# spaces, dashes, brackets, dots and the invisible marks that come along when a number is copied from a chat app
+_PHONE_FILLER = re.compile(r"[\s\-().\u200b-\u200f\u2010-\u2015\u202a-\u202e\u2066-\u2069]")
+
+
+def _phone_key(phone: str) -> str:
+    """So that "12345 67890", "12345-67890" and "1234567890" compare equal."""
+    return _PHONE_FILLER.sub("", phone or "")
+
+
+def _trainees_matching_phone(phone: str) -> list:
+    """Every trainee saved under this number however it was punctuated, the exactly-typed
+    one first. Older records keep their spaced number as their key, and that key must go
+    on being used: attempts, scores and artwork are all filed under it."""
+    wanted = _phone_key(phone)
+    if not wanted:
+        return []
+    exact = _get_trainee(phone)
+    others = [t for t in _list_trainees() if t.get("phone") != phone and _phone_key(t.get("phone")) == wanted]
+    return ([exact] if exact else []) + others
+
+
 def _role_scope(role: str):
     """Categories a dashboard role is limited to, or None for unrestricted."""
     return ROLE_CATEGORIES.get(role)
@@ -576,9 +597,12 @@ async def trainee_login(req: Request):
     pin = (b.get("pin") or "").strip()
     if not phone or not name or not pin:
         raise HTTPException(400, "phone, name and pin are all required")
-    trainee = _get_trainee(phone)
-    if not trainee or trainee.get("name", "").strip().lower() != name.lower() or not hmac.compare_digest(str(trainee.get("pin", "")), pin):
+    trainee = next((t for t in _trainees_matching_phone(phone)
+                    if t.get("name", "").strip().lower() == name.lower()
+                    and hmac.compare_digest(str(t.get("pin", "")), pin)), None)
+    if not trainee:
         raise HTTPException(401, "no match for that phone number, name and PIN")
+    phone = trainee.get("phone") or phone  # the saved form, not the typed one
     categories = _trainee_categories(trainee)
     return {
         "token": _make_token("trainee", phone),
@@ -679,9 +703,16 @@ async def add_trainee(req: Request, authorization: Optional[str] = Header(None))
     # their uploaded artwork/quiz data, none of which this form even knows
     # about. Start from the existing record and only overlay the fields this
     # form actually edits, instead of replacing the record wholesale.
-    existing = _get_trainee(phone)
+    matches = _trainees_matching_phone(phone)
+    existing = matches[0] if matches else None
+    # update an existing trainee under the key they already have; save new numbers without the punctuation
+    phone = (existing.get("phone") or phone) if existing else _phone_key(phone)
+    if not phone:
+        raise HTTPException(400, "phone, name and cohort start date are required")
     if existing:
         _require_trainee_in_scope(role, existing)
+        # re-adding someone adds to their categories; it never takes one away
+        categories = list(dict.fromkeys(_trainee_categories(existing) + categories))
     rec = dict(existing) if existing else {}
     rec.update({
         "phone": phone, "name": name, "pin": pin,
